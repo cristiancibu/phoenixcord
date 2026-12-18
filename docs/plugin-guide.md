@@ -39,7 +39,7 @@ impl Plugin for MyPlugin {
         host.info("my-plugin started");
     }
 
-    fn stop(&mut self) {
+    fn stop(&mut self, host: &Host) {
         // optional; default is a no-op
     }
 }
@@ -63,45 +63,68 @@ The host calls, in order and never concurrently for one instance:
 
 1. **create** — `MyPlugin::default()` builds the instance.
 2. **start(&mut self, host)** — enable: register handlers, start work.
-3. **stop(&mut self)** — disable: tear down. May be followed by another
-   `start` if the user re-enables the plugin.
+3. **stop(&mut self, host)** — disable: tear down, log, persist. May be
+   followed by another `start` if the user re-enables the plugin.
 4. **destroy** — the instance is dropped.
 
 `&mut self` gives you exclusive access in `start`/`stop`, so plugin state is
-just normal struct fields.
+just normal struct fields. Both get the `&Host`, so you can read/write settings
+and log on either side.
 
 ## 3. React to events
 
-The core emits named events as the user does things. Subscribe in `start`:
+The core emits events as the user does things. The ergonomic way to subscribe is
+**typed**: you name a payload type from the [`events`] catalog and the SDK hands
+your closure an already-parsed struct.
 
 ```rust
+use phoenixcord_plugin_sdk::events::{MessageCreate, ChannelSelect};
+
 fn start(&mut self, host: &Host) {
-    host.on("message:create", |payload| {
-        // `payload` is a &str (JSON from the core). Parse it with serde, etc.
-        println!("new message: {payload}");
+    host.on_event::<MessageCreate, _>(|msg| {
+        // `msg` is a MessageCreate struct — no JSON parsing in your code.
+        println!("{} said: {}", msg.author_id, msg.content);
+    });
+
+    host.on_event::<ChannelSelect, _>(|sel| {
+        println!("switched to channel {}", sel.channel_id);
     });
 }
 ```
 
-- `host.on(event, closure)` — the closure runs on every matching event. It must
-  be `'static` (own its captures). To share state with `self`, capture an
-  `Rc<RefCell<_>>`/`Rc<Cell<_>>` clone — see the `hello` plugin.
-- `host.emit(event, payload)` — publish your own event; other plugins (and
-  future core consumers) can subscribe to it.
+- `host.on_event::<E, _>(closure)` — subscribe to event type `E`; the event name
+  comes from `E::NAME`, so there's no string to mistype. A payload that fails to
+  deserialize is logged and skipped — your closure only sees valid events.
+- `host.emit_event(&e)` — publish a typed event; the name and JSON are handled
+  for you.
+- Closures must be `'static` (own their captures). To share state with `self`,
+  capture an `Rc<RefCell<_>>`/`Rc<Cell<_>>` clone — see the `hello` plugin.
 - A panic inside a handler is caught and logged; it won't reach the host.
 
-### Event naming
+If you need the raw transport, `host.on(name, |payload: &str| ...)` and
+`host.emit(name, payload)` are still there — `on_event`/`emit_event` are thin
+wrappers over them.
 
-Events use a `domain:verb` convention. The payload is a UTF-8 string, by
-convention JSON. The catalog grows alongside real plugins; early examples:
+### The event catalog
 
-| Event | Payload (JSON) | Meaning |
+Event names and payload schemas live in one shared crate, `phoenixcord-events`
+(re-exported as `phoenixcord_plugin_sdk::events`). Current catalog:
+
+| Type | Name | Meaning |
 | --- | --- | --- |
-| `message:create` | `{ "content": "...", ... }` | A message was created. |
-| `channel:select` | `{ "channel_id": "..." }` | The user switched channel. |
+| `ClientReady` | `client:ready` | Host started; carries `abi_version`, `events_schema_version`, `client_version`. |
+| `MessageCreate` | `message:create` | A message was created. |
+| `MessageUpdate` | `message:update` | A message was edited. |
+| `MessageDelete` | `message:delete` | A message was deleted. |
+| `ChannelSelect` | `channel:select` | The user switched channel. |
 
-> These are illustrative. Payload schemas are versioned as part of the plugin
-> contract, not frozen yet — pin the SDK version you build against.
+**Versioning & compatibility.** The payload catalog has its own version,
+`EVENTS_SCHEMA_VERSION`, *separate* from the ABI version — adding an event
+doesn't touch the ABI. Every payload field is `#[serde(default)]` and unknown
+fields are ignored, so an older plugin reading a newer payload (or vice-versa)
+degrades gracefully instead of erroring. Snowflake IDs are `String`s, matching
+Discord's API. Bump `EVENTS_SCHEMA_VERSION` only for breaking changes; read
+`ClientReady` if you want to gate behaviour on what the host supports.
 
 ## 4. Persist settings
 
@@ -135,8 +158,9 @@ another plugin's keys. In the standalone host they're written to
 `<data-dir>/<id>.json`; `data-dir` defaults to `.phoenixcord-data` and is
 overridable with the `PHOENIXCORD_DATA_DIR` environment variable.
 
-> Settings are available via the `&Host` passed to `start`. `stop` currently
-> has no host handle, so persist on change (as above) rather than on stop.
+> Settings are available via the `&Host` passed to both `start` and `stop`, so
+> you can persist on change or fold state into a total during teardown — the
+> `hello` plugin does the latter.
 
 ## 5. Logging
 

@@ -32,6 +32,8 @@ host binary.
 phoenixcord/
 ├─ crates/
 │  ├─ plugin-api/   The stable C-ABI contract shared by host and plugins.
+│  ├─ events/       Versioned event names + payload schemas (serde), shared by
+│                   host and plugins. Its own version line, separate from the ABI.
 │  ├─ plugin-sdk/   Safe Rust wrapper + the define_plugin! macro (what authors use).
 │  └─ host/         The plugin host (discovery, loading, versioning, lifecycle,
 │                   event bus) + a standalone `phoenixcord-host` test runner.
@@ -59,9 +61,12 @@ phoenixcord/
   through a small services API: **logging**, a **named event bus**, and a
   **persisted per-plugin key/value store**.
 - **Events instead of CSS.** Because there's no DOM to patch, plugins observe
-  and react through events the core emits (`message:create`, `channel:select`,
-  …). Theming will be a dedicated event/contract namespace rather than injected
-  stylesheets — see the plugin guide.
+  and react through **typed** events the core emits — `host.on_event::<MessageCreate>(..)`
+  hands your closure a parsed struct, not a JSON string. Payload schemas live in
+  the shared `events` crate and are versioned independently of the ABI, with
+  every field defaulting so old and new peers interoperate. Theming will be a
+  dedicated event/contract namespace rather than injected stylesheets — see the
+  plugin guide.
 
 ## Try it
 
@@ -70,10 +75,12 @@ cargo build
 # load the example plugin into the standalone host and send it one event
 ./target/debug/phoenixcord-host \
     ./target/debug/libphoenixcord_plugin_hello.dylib \
-    "message:create" '{"content":"hey there"}'
+    "message:create" '{"author_name":"ada","content":"hey there"}'
 ```
 
-You should see the plugin start, receive the event, and stop cleanly.
+You should see the plugin start, log `client:ready` with the ABI and event
+schema versions, receive the typed message event, and stop cleanly — persisting
+its counters under `.phoenixcord-data/`.
 
 ## Status
 

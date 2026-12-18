@@ -271,7 +271,7 @@ impl LoadedPlugin {
             return;
         }
         let decl = unsafe { &*self.decl };
-        (decl.stop)(self.instance);
+        (decl.stop)(self.instance, &*self._host_api as *const api::HostApi);
         self.running = false;
     }
 

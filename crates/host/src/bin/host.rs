@@ -69,6 +69,17 @@ fn main() -> ExitCode {
     println!("---- starting {} plugin(s) ----", host.len());
     host.start_all();
 
+    // Announce versions to plugins, exactly as the embedded host would.
+    let ready = phoenixcord_events::ClientReady {
+        abi_version: phoenixcord_plugin_api::PHOENIXCORD_ABI_VERSION,
+        events_schema_version: phoenixcord_events::EVENTS_SCHEMA_VERSION,
+        client_version: "standalone-host".to_owned(),
+    };
+    host.emit(
+        phoenixcord_events::names::CLIENT_READY,
+        &serde_json::to_string(&ready).unwrap_or_default(),
+    );
+
     if let Some(event) = event {
         println!("---- emitting event '{event}' ----");
         host.emit(&event, &payload);

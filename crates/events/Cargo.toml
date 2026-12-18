@@ -1,0 +1,10 @@
+[package]
+name = "phoenixcord-events"
+description = "Versioned event names and payload schemas shared by the Phoenixcord host and plugins."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }

@@ -36,6 +36,11 @@ use core::ffi::c_void;
 /// `$crate::api`; you generally do not need it directly.
 pub use phoenixcord_plugin_api as api;
 
+/// Re-export of the event catalog, so plugin authors can write
+/// `use phoenixcord_plugin_sdk::events::MessageCreate;` without a second
+/// direct dependency.
+pub use phoenixcord_events as events;
+
 /// Log levels, re-exported as an ergonomic enum. Converted to the ABI's `u32`
 /// at the boundary.
 #[derive(Clone, Copy, Debug)]
@@ -172,7 +177,8 @@ impl Host {
     {
         // Double box: the outer box gives us a thin `*mut` to a fat
         // `dyn FnMut`, which is what we can round-trip through `*mut c_void`.
-        let boxed: Box<Box<dyn FnMut(&str)>> = Box::new(Box::new(handler));
+        type BoxedHandler = Box<dyn FnMut(&str)>;
+        let boxed: Box<BoxedHandler> = Box::new(Box::new(handler));
         let user = Box::into_raw(boxed) as *mut c_void;
 
         extern "C" fn trampoline(user: *mut c_void, payload: api::Str) {
@@ -191,6 +197,33 @@ impl Host {
         let a = self.api();
         (a.subscribe)(a.ctx, api::Str::from_str(event), user, trampoline);
     }
+
+    /// Subscribe to a typed event from the [`events`] catalog. The payload JSON
+    /// is deserialized into `E` before your handler runs; the event name is
+    /// taken from `E::NAME`, so there is no string to get wrong.
+    ///
+    /// A payload that fails to deserialize is logged and skipped — your handler
+    /// only ever sees well-formed events.
+    pub fn on_event<E, F>(&self, mut handler: F)
+    where
+        E: events::Event,
+        F: FnMut(E) + 'static,
+    {
+        let name = E::NAME;
+        self.on(name, move |payload| match serde_json::from_str::<E>(payload) {
+            Ok(event) => handler(event),
+            Err(e) => eprintln!("[phoenixcord] could not parse '{name}' payload: {e}"),
+        });
+    }
+
+    /// Emit a typed event from the [`events`] catalog. The event name and JSON
+    /// encoding are handled for you.
+    pub fn emit_event<E: events::Event>(&self, event: &E) {
+        match serde_json::to_string(event) {
+            Ok(json) => self.emit(E::NAME, &json),
+            Err(e) => eprintln!("[phoenixcord] could not serialize '{}' payload: {e}", E::NAME),
+        }
+    }
 }
 
 /// Implement this on your plugin type.
@@ -204,8 +237,11 @@ pub trait Plugin: Default {
     fn start(&mut self, host: &Host);
 
     /// Called once when the plugin is disabled, before the instance is dropped.
-    /// Default is a no-op.
-    fn stop(&mut self) {}
+    /// Receives the [`Host`] again so you can log and persist settings during
+    /// teardown. Default is a no-op.
+    fn stop(&mut self, host: &Host) {
+        let _ = host;
+    }
 }
 
 /// Generate the `extern "C"` glue and the exported `phoenixcord_plugin` symbol
@@ -241,10 +277,11 @@ macro_rules! define_plugin {
                 }));
             }
 
-            extern "C" fn stop(instance: *mut core::ffi::c_void) {
+            extern "C" fn stop(instance: *mut core::ffi::c_void, host: *const $crate::api::HostApi) {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let plugin = unsafe { &mut *(instance as *mut $ty) };
-                    <$ty as $crate::Plugin>::stop(plugin);
+                    let host = unsafe { $crate::Host::from_raw(host) };
+                    <$ty as $crate::Plugin>::stop(plugin, &host);
                 }));
             }
 

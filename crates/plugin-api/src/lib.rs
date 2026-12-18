@@ -36,7 +36,9 @@ use core::ffi::c_void;
 /// History:
 /// - `1`: log + event bus.
 /// - `2`: added per-plugin settings (`get_setting`/`set_setting`/`remove_setting`).
-pub const PHOENIXCORD_ABI_VERSION: u32 = 2;
+/// - `3`: `stop` now also receives the [`HostApi`], symmetric with `start`, so
+///   a plugin can log and persist during teardown.
+pub const PHOENIXCORD_ABI_VERSION: u32 = 3;
 
 /// Log severity, passed to [`HostApi::log`]. Kept as a plain `u32` rather than a
 /// `repr(C)` enum so that an out-of-range value from a future version is merely
@@ -69,6 +71,11 @@ impl Str {
 
     /// Build a `Str` borrowing any string slice. The slice must outlive every
     /// use of the returned `Str` by the callee.
+    ///
+    // Not `std::str::FromStr`: that trait is infallible-or-`Result`, owns its
+    // output, and has no lifetime — this borrows the input, so the shapes don't
+    // match. The name is still the clearest one for the job.
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         Self { ptr: s.as_ptr(), len: s.len() }
     }
@@ -180,8 +187,10 @@ pub struct PluginDecl {
     /// Start the instance, handing it the [`HostApi`]. Called once after
     /// `create`. Must not unwind.
     pub start: extern "C" fn(instance: *mut c_void, host: *const HostApi),
-    /// Stop the instance. Called once before `destroy`. Must not unwind.
-    pub stop: extern "C" fn(instance: *mut c_void),
+    /// Stop the instance, handing it the [`HostApi`] again so it can log and
+    /// persist settings during teardown. Called once before `destroy`. Must not
+    /// unwind. (The `host` argument was added in ABI v3.)
+    pub stop: extern "C" fn(instance: *mut c_void, host: *const HostApi),
     /// Free the instance. Called last; the instance pointer is dead afterward.
     pub destroy: extern "C" fn(instance: *mut c_void),
 }
