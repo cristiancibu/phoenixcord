@@ -115,6 +115,50 @@ impl Host {
         (a.emit)(a.ctx, api::Str::from_str(event), api::Str::from_str(payload));
     }
 
+    /// Read a persisted setting for this plugin, returning `None` if unset.
+    ///
+    /// Settings are per-plugin and persisted by the host; values are arbitrary
+    /// UTF-8 (store JSON if you need structure). Keep the setting callback in
+    /// the ABI free of re-entrant settings calls — the host may hold a lock
+    /// while it runs, so this method deliberately does nothing but copy out.
+    pub fn get(&self, key: &str) -> Option<String> {
+        extern "C" fn sink(user: *mut c_void, found: bool, value: api::Str) {
+            // Safety: `user` is the &mut Option<String> we pass below; the host
+            // invokes this synchronously, before `get` returns, so it is live.
+            let slot = unsafe { &mut *(user as *mut Option<String>) };
+            if found {
+                *slot = Some(unsafe { value.as_str() }.to_owned());
+            }
+        }
+        let mut slot: Option<String> = None;
+        let a = self.api();
+        (a.get_setting)(
+            a.ctx,
+            api::Str::from_str(key),
+            &mut slot as *mut Option<String> as *mut c_void,
+            sink,
+        );
+        slot
+    }
+
+    /// Read a setting, parsing it with [`str::parse`]; `None` if unset or if
+    /// parsing fails.
+    pub fn get_parsed<T: std::str::FromStr>(&self, key: &str) -> Option<T> {
+        self.get(key).and_then(|s| s.parse().ok())
+    }
+
+    /// Store a setting, overwriting any existing value. Persisted by the host.
+    pub fn set(&self, key: &str, value: &str) {
+        let a = self.api();
+        (a.set_setting)(a.ctx, api::Str::from_str(key), api::Str::from_str(value));
+    }
+
+    /// Delete a setting. No-op if absent.
+    pub fn remove(&self, key: &str) {
+        let a = self.api();
+        (a.remove_setting)(a.ctx, api::Str::from_str(key));
+    }
+
     /// Subscribe to a named event. The closure runs every time the core (or
     /// another plugin) emits `event`, receiving the payload as `&str`.
     ///

@@ -10,7 +10,7 @@
 //! It loads the target(s), starts them, optionally emits one event, then stops
 //! and unloads cleanly.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use phoenixcord_host::PluginHost;
@@ -31,7 +31,14 @@ fn main() -> ExitCode {
     let event = args.next();
     let payload = args.next().unwrap_or_default();
 
-    let mut host = PluginHost::new();
+    // Persist settings so you can watch them survive across runs. Override the
+    // location with PHOENIXCORD_DATA_DIR.
+    let data_dir = std::env::var_os("PHOENIXCORD_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".phoenixcord-data"));
+    println!("data dir: {}", data_dir.display());
+
+    let mut host = PluginHost::with_data_dir(&data_dir);
     let path = Path::new(&target);
 
     let results = if path.is_dir() {

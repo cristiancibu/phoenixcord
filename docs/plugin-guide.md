@@ -103,13 +103,48 @@ convention JSON. The catalog grows alongside real plugins; early examples:
 > These are illustrative. Payload schemas are versioned as part of the plugin
 > contract, not frozen yet — pin the SDK version you build against.
 
-## 4. Logging
+## 4. Persist settings
+
+The host gives each plugin a private key/value store. Keys and values are
+strings — store JSON if you need structure. Values persist across restarts
+(the host owns where and how).
+
+```rust
+fn start(&mut self, host: &Host) {
+    // read previous value, defaulting if unset
+    let launches = host.get_parsed::<u64>("launches").unwrap_or(0) + 1;
+    host.set("launches", &launches.to_string());
+    host.info(&format!("launch #{launches}"));
+
+    // structured config via JSON
+    host.set("config", r#"{"compact":true}"#);
+    if let Some(cfg) = host.get("config") {
+        // parse cfg with serde_json in your plugin
+    }
+
+    host.remove("stale_key");
+}
+```
+
+- `get(key) -> Option<String>` / `get_parsed::<T>(key) -> Option<T>`
+- `set(key, value)` — overwrites; persisted immediately
+- `remove(key)` — no-op if absent
+
+Settings are **namespaced per plugin** (by your `id`), so you never collide with
+another plugin's keys. In the standalone host they're written to
+`<data-dir>/<id>.json`; `data-dir` defaults to `.phoenixcord-data` and is
+overridable with the `PHOENIXCORD_DATA_DIR` environment variable.
+
+> Settings are available via the `&Host` passed to `start`. `stop` currently
+> has no host handle, so persist on change (as above) rather than on stop.
+
+## 5. Logging
 
 `host.error / warn / info / debug / trace` each take a `&str` and are tagged
 with your plugin id in the Phoenixcord log. Prefer these over `println!` so
 output is routed consistently once the host runs inside the client.
 
-## 5. Build and run
+## 6. Build and run
 
 ```sh
 cargo build

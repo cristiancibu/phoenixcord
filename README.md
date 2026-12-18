@@ -56,7 +56,8 @@ phoenixcord/
 - **A host that owns lifecycle and routing (`host`).** It loads each plugin
   `cdylib`, checks its ABI version, constructs the services vtable, and drives
   `create → start → stop → destroy`. Plugins talk to the outside world only
-  through a small services API: **logging** and a **named event bus**.
+  through a small services API: **logging**, a **named event bus**, and a
+  **persisted per-plugin key/value store**.
 - **Events instead of CSS.** Because there's no DOM to patch, plugins observe
   and react through events the core emits (`message:create`, `channel:select`,
   …). Theming will be a dedicated event/contract namespace rather than injected

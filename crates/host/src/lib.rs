@@ -87,10 +87,14 @@ pub struct PluginInfo {
 /// Per-plugin host state, pointed at by `HostApi::ctx`.
 ///
 /// Box-allocated so its address is stable while handed to the plugin. Interior
-/// mutability via `RefCell` because the plugin calls back into `subscribe`
-/// (which mutates) through a shared `*mut`.
+/// mutability via `RefCell` because the plugin calls back into `subscribe` and
+/// `set_setting` (which mutate) through a shared `*mut`.
 struct HostState {
     id: String,
+    /// Where this plugin's settings file lives, or `None` for in-memory-only.
+    data_dir: Option<PathBuf>,
+    /// Per-plugin key/value settings. Values are arbitrary UTF-8.
+    settings: RefCell<BTreeMap<String, String>>,
     subscribers: RefCell<Vec<(String, *mut c_void, api::EventCallback)>>,
 }
 
@@ -106,6 +110,57 @@ impl HostState {
         };
         println!("[{}] {level}: {msg}", self.id);
     }
+
+    /// Write the current settings to disk, if persistence is configured.
+    /// Failures are logged, never fatal — a plugin losing a settings write
+    /// should not take the client down.
+    fn persist(&self) {
+        let Some(dir) = &self.data_dir else { return };
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            self.log(api::LOG_WARN, &format!("cannot create data dir: {e}"));
+            return;
+        }
+        let path = settings_file(dir, &self.id);
+        let obj: serde_json::Map<String, serde_json::Value> = self
+            .settings
+            .borrow()
+            .iter()
+            .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+            .collect();
+        let json = serde_json::to_string_pretty(&serde_json::Value::Object(obj))
+            .unwrap_or_else(|_| "{}".to_owned());
+        if let Err(e) = std::fs::write(&path, json) {
+            self.log(api::LOG_WARN, &format!("failed to persist settings: {e}"));
+        }
+    }
+}
+
+/// Settings filename for a plugin id, sanitized so an unusual id can't escape
+/// the data directory.
+fn settings_file(dir: &Path, id: &str) -> PathBuf {
+    let safe: String = id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    dir.join(format!("{safe}.json"))
+}
+
+/// Load a plugin's persisted settings, returning an empty map if there is no
+/// data directory, no file yet, or the file is unreadable/invalid.
+fn load_settings(data_dir: &Option<PathBuf>, id: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let Some(dir) = data_dir else { return map };
+    let Ok(text) = std::fs::read_to_string(settings_file(dir, id)) else {
+        return map;
+    };
+    if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(&text) {
+        for (k, v) in obj {
+            if let serde_json::Value::String(s) = v {
+                map.insert(k, s);
+            }
+        }
+    }
+    map
 }
 
 // --- HostApi function-pointer implementations ------------------------------
@@ -144,6 +199,40 @@ extern "C" fn host_emit(ctx: *mut c_void, event: api::Str, payload: api::Str) {
         .collect();
     for (user, cb) in targets {
         cb(user, payload);
+    }
+}
+
+extern "C" fn host_get_setting(
+    ctx: *mut c_void,
+    key: api::Str,
+    user: *mut c_void,
+    cb: api::SettingCallback,
+) {
+    let state = unsafe { &*(ctx as *const HostState) };
+    let key = unsafe { key.as_str() };
+    // Copy the value out from under the borrow before invoking the callback, so
+    // a callback that re-enters settings can't trip the RefCell.
+    let value = state.settings.borrow().get(key).cloned();
+    match value {
+        Some(v) => cb(user, true, api::Str::from_str(&v)),
+        None => cb(user, false, api::Str::empty()),
+    }
+}
+
+extern "C" fn host_set_setting(ctx: *mut c_void, key: api::Str, value: api::Str) {
+    let state = unsafe { &*(ctx as *const HostState) };
+    let key = unsafe { key.as_str() }.to_owned();
+    let value = unsafe { value.as_str() }.to_owned();
+    state.settings.borrow_mut().insert(key, value);
+    state.persist();
+}
+
+extern "C" fn host_remove_setting(ctx: *mut c_void, key: api::Str) {
+    let state = unsafe { &*(ctx as *const HostState) };
+    let key = unsafe { key.as_str() };
+    let removed = state.settings.borrow_mut().remove(key).is_some();
+    if removed {
+        state.persist();
     }
 }
 
@@ -206,11 +295,24 @@ impl Drop for LoadedPlugin {
 #[derive(Default)]
 pub struct PluginHost {
     plugins: BTreeMap<String, LoadedPlugin>,
+    /// Base directory for persisted per-plugin settings. `None` keeps settings
+    /// in memory only (they vanish when the host drops).
+    data_dir: Option<PathBuf>,
 }
 
 impl PluginHost {
+    /// A host with in-memory-only settings (nothing is written to disk).
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A host that persists each plugin's settings under `dir` as
+    /// `<plugin-id>.json`.
+    pub fn with_data_dir(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            plugins: BTreeMap::new(),
+            data_dir: Some(dir.into()),
+        }
     }
 
     /// Load a single plugin `cdylib` from a file path.
@@ -252,6 +354,8 @@ impl PluginHost {
 
         let mut state = Box::new(HostState {
             id: info.id.clone(),
+            data_dir: self.data_dir.clone(),
+            settings: RefCell::new(load_settings(&self.data_dir, &info.id)),
             subscribers: RefCell::new(Vec::new()),
         });
         let ctx = &mut *state as *mut HostState as *mut c_void;
@@ -262,6 +366,9 @@ impl PluginHost {
             log: host_log,
             subscribe: host_subscribe,
             emit: host_emit,
+            get_setting: host_get_setting,
+            set_setting: host_set_setting,
+            remove_setting: host_remove_setting,
         });
 
         // Create the instance now; the Box ordering above guarantees `state`

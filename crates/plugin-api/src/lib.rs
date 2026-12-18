@@ -32,7 +32,11 @@ use core::ffi::c_void;
 /// any field, changes. The host refuses to load a plugin whose
 /// [`PluginDecl::abi_version`] does not match, which turns an ABI mismatch into
 /// a clean "incompatible plugin" message instead of undefined behavior.
-pub const PHOENIXCORD_ABI_VERSION: u32 = 1;
+///
+/// History:
+/// - `1`: log + event bus.
+/// - `2`: added per-plugin settings (`get_setting`/`set_setting`/`remove_setting`).
+pub const PHOENIXCORD_ABI_VERSION: u32 = 2;
 
 /// Log severity, passed to [`HostApi::log`]. Kept as a plain `u32` rather than a
 /// `repr(C)` enum so that an out-of-range value from a future version is merely
@@ -94,6 +98,14 @@ impl Str {
 /// `payload` is borrowed for the duration of the call only.
 pub type EventCallback = extern "C" fn(user: *mut c_void, payload: Str);
 
+/// A callback the host invokes to hand back a looked-up setting value.
+///
+/// Used by [`HostApi::get_setting`] to avoid transferring ownership of string
+/// data across the boundary: the host calls this synchronously, `found` says
+/// whether the key existed, and `value` is borrowed for the duration of the
+/// call only. The callee (the SDK) copies what it needs before returning.
+pub type SettingCallback = extern "C" fn(user: *mut c_void, found: bool, value: Str);
+
 /// The services the host exposes to a running plugin.
 ///
 /// A `*const HostApi` is handed to each plugin at [`PluginDecl::start`]. Every
@@ -121,6 +133,20 @@ pub struct HostApi {
     /// Emit an event to every current subscriber. `payload` is borrowed for the
     /// duration of the call.
     pub emit: extern "C" fn(ctx: *mut c_void, event: Str, payload: Str),
+
+    /// Look up a persisted setting for this plugin. The host calls `cb`
+    /// synchronously, exactly once, with whether `key` was found and (if so)
+    /// its value borrowed for that call. Settings are namespaced per plugin, so
+    /// a plugin only ever sees its own keys. (ABI v2)
+    pub get_setting: extern "C" fn(ctx: *mut c_void, key: Str, user: *mut c_void, cb: SettingCallback),
+
+    /// Store a setting for this plugin, overwriting any existing value. The host
+    /// is responsible for persistence. Both `key` and `value` are borrowed for
+    /// the duration of the call. (ABI v2)
+    pub set_setting: extern "C" fn(ctx: *mut c_void, key: Str, value: Str),
+
+    /// Delete a setting for this plugin. A no-op if the key is absent. (ABI v2)
+    pub remove_setting: extern "C" fn(ctx: *mut c_void, key: Str),
 }
 
 /// What a plugin exports to the host: metadata plus its lifecycle entry points.

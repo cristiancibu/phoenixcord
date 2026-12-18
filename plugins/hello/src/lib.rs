@@ -18,7 +18,11 @@ struct Hello {
 
 impl Plugin for Hello {
     fn start(&mut self, host: &Host) {
-        host.info("hello plugin started");
+        // Persisted across runs by the host: read the previous launch count,
+        // bump it, store it back.
+        let launches = host.get_parsed::<u64>("launches").unwrap_or(0) + 1;
+        host.set("launches", &launches.to_string());
+        host.info(&format!("hello plugin started (launch #{launches})"));
 
         let counter = Rc::clone(&self.messages_seen);
         host.on("message:create", move |payload| {

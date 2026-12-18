@@ -1,3 +1,5 @@
 /target
 **/*.rs.bk
 .DS_Store
+# Local settings written by the standalone host during development.
+.phoenixcord-data/
