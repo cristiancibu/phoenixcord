@@ -1,0 +1,10 @@
+[package]
+name = "phoenixcord-plugin-sdk"
+description = "Safe, ergonomic Rust SDK for writing Phoenixcord plugins."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+phoenixcord-plugin-api.workspace = true

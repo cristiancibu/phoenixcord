@@ -1,0 +1,10 @@
+[package]
+name = "phoenixcord-plugin-api"
+description = "Stable C-ABI boundary shared between the Phoenixcord core and plugins."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+# Pure ABI definitions, no dependencies. This crate must stay tiny and stable.

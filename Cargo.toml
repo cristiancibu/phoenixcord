@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/plugin-api",
+    "crates/plugin-sdk",
+    "crates/host",
+    "plugins/hello",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/phoenixcord/phoenixcord"
+
+[workspace.dependencies]
+phoenixcord-plugin-api = { path = "crates/plugin-api", version = "0.1.0" }
+phoenixcord-plugin-sdk = { path = "crates/plugin-sdk", version = "0.1.0" }
+libloading = "0.8"

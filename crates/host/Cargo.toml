@@ -1,0 +1,19 @@
+[package]
+name = "phoenixcord-host"
+description = "Phoenixcord plugin host: discovery, loading, versioning and lifecycle."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "phoenixcord_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "phoenixcord-host"
+path = "src/bin/host.rs"
+
+[dependencies]
+phoenixcord-plugin-api.workspace = true
+libloading.workspace = true
